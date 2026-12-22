@@ -1,0 +1,17 @@
+# 编译产物
+bin/
+obj/
+
+# Visual Studio 的本地状态
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# 本地工具配置与会话截图，不随仓库分发
+.claude/settings.local.json
+.codepilot-uploads/
+
+# 状态文件的临时写入（程序只写 %LocalAppData%，这里是保险）
+*.tmp
