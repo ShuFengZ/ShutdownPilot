@@ -31,6 +31,9 @@ namespace ShutdownPilot
         /// <summary>本次运行期间是否已经提示过「窗口已收到托盘」。</summary>
         private bool _trayHintShown;
 
+        /// <summary>正在按状态文件恢复界面，此时控件变动不该触发「立即保存」。</summary>
+        private bool _restoring;
+
         public MainWindow()
         {
             // XAML 解析时 Text="1" / Text="0" 也会触发 TextChanged，
@@ -65,11 +68,16 @@ namespace ShutdownPilot
             var state = App.Instance.Store.State;
             var schedule = App.Instance.Schedule;
 
-            // 计划被程序自己清空（到点但电脑没关、托盘里点了取消）时，表单同步回到「不设置」，
+            // 计划被程序自己清空（到点但电脑没关、托盘里点了取消）时，表单同步清空选中，
             // 否则状态区说「未设置关机计划」而单选钮还停在旧模式。
             // 只在方式发生变化的这一次重置；之后用户再点选单选钮就是在设新计划，不能打断。
             if (state.Mode == ScheduleMode.None && _shownMode != ScheduleMode.None)
-                RadioNone.IsChecked = true;
+            {
+                RadioCountdown.IsChecked = false;
+                RadioOnceAt.IsChecked = false;
+                RadioDaily.IsChecked = false;
+                UpdateModePanels();
+            }
 
             _shownMode = state.Mode;
 
@@ -134,48 +142,59 @@ namespace ShutdownPilot
 
         private void RestoreFromState()
         {
-            var state = App.Instance.Store.State;
+            // 恢复过程中改动控件会触发「改动立即保存」的处理器，这里先挡掉
+            _restoring = true;
 
-            switch (state.Mode)
+            try
             {
-                case ScheduleMode.None:
-                    RadioNone.IsChecked = true;
-                    break;
+                var state = App.Instance.Store.State;
 
-                case ScheduleMode.Countdown:
-                    RadioCountdown.IsChecked = true;
-                    // 把剩余时间填进输入框：状态区显示的是真实剩余时间，输入框却停在默认的 1 小时，
-                    // 用户随手点【应用】就会把计划无声地重置。
-                    if (state.DeadlineUtc.HasValue)
-                    {
-                        var remain = state.DeadlineUtc.Value - DateTime.UtcNow;
-                        if (remain < TimeSpan.Zero) remain = TimeSpan.Zero;
-                        SetCountdownInput((int)remain.TotalHours, remain.Minutes);
-                        ComboQuick.SelectedIndex = QuickCustomIndex;
-                    }
-                    break;
+                switch (state.Mode)
+                {
+                    // None：一个都不选。刚打开就要求用户明确选一种方式，不预选任何会排关机的选项。
+                    case ScheduleMode.Countdown:
+                        RadioCountdown.IsChecked = true;
+                        // 把剩余时间填进输入框：状态区显示的是真实剩余时间，输入框却停在默认的 1 小时，
+                        // 用户随手点【应用】就会把计划无声地重置。
+                        if (state.DeadlineUtc.HasValue)
+                        {
+                            var remain = state.DeadlineUtc.Value - DateTime.UtcNow;
+                            if (remain < TimeSpan.Zero) remain = TimeSpan.Zero;
+                            SetCountdownInput((int)remain.TotalHours, remain.Minutes);
+                            ComboQuick.SelectedIndex = QuickCustomIndex;
+                        }
+                        break;
 
-                case ScheduleMode.OnceAt:
-                    RadioOnceAt.IsChecked = true;
-                    if (state.DeadlineUtc.HasValue)
-                        TextOnceAt.Text = state.DeadlineUtc.Value.ToLocalTime().ToString("HH:mm");
-                    break;
+                    case ScheduleMode.OnceAt:
+                        RadioOnceAt.IsChecked = true;
+                        if (state.DeadlineUtc.HasValue)
+                            TextOnceAt.Text = state.DeadlineUtc.Value.ToLocalTime().ToString("HH:mm");
+                        break;
 
-                case ScheduleMode.Daily:
-                    RadioDaily.IsChecked = true;
-                    TextDaily.Text = $"{state.DailyHour:00}:{state.DailyMinute:00}";
-                    break;
+                    case ScheduleMode.Daily:
+                        RadioDaily.IsChecked = true;
+                        TextDaily.Text = $"{state.DailyHour:00}:{state.DailyMinute:00}";
+                        break;
+                }
+
+                var index = Array.IndexOf(RemindAheadOptions, state.RemindAheadMinutes);
+                ComboRemind.SelectedIndex = index >= 0 ? index : 1;
+
+                _shownMode = state.Mode;
             }
-
-            var index = Array.IndexOf(RemindAheadOptions, state.RemindAheadMinutes);
-            ComboRemind.SelectedIndex = index >= 0 ? index : 1;
-
-            CheckAutoStart.IsChecked = state.AutoStart;
-
-            _shownMode = state.Mode;
+            finally
+            {
+                _restoring = false;
+            }
         }
 
         private void OnModeChanged(object sender, RoutedEventArgs e)
+        {
+            UpdateModePanels();
+        }
+
+        /// <summary>按当前选中的方式显示对应的面板；一个都没选中时全部收起。</summary>
+        private void UpdateModePanels()
         {
             // XAML 解析过程中 Checked 会先于面板创建触发，这里必须判空。
             if (PanelCountdown == null) return;
@@ -221,14 +240,12 @@ namespace ShutdownPilot
         private async void OnApply(object sender, RoutedEventArgs e)
         {
             var schedule = App.Instance.Schedule;
-            (bool Ok, string Message) result;
 
-            if (RadioNone.IsChecked == true)
-            {
-                // 只保存提醒/开机自启设置，不碰任何关机计划
-                result = (true, "已保存设置。");
-            }
-            else if (RadioCountdown.IsChecked == true)
+            // 先校验输入并准备好确认框的文字，用户确认后才真正去排关机任务。
+            string confirmText;
+            Func<(bool Ok, string Message)> apply;
+
+            if (RadioCountdown.IsChecked == true)
             {
                 if (!TryReadNumber(TextHours.Text, out var hours)
                     || !TryReadNumber(TextMinutes.Text, out var minutes))
@@ -243,7 +260,11 @@ namespace ShutdownPilot
                     return;
                 }
 
-                result = schedule.ApplyCountdown(new TimeSpan(hours, minutes, 0));
+                var span = new TimeSpan(hours, minutes, 0);
+                confirmText = hours > 0
+                    ? $"将在 {hours} 小时 {minutes} 分钟后关机。"
+                    : $"将在 {minutes} 分钟后关机。";
+                apply = () => schedule.ApplyCountdown(span);
             }
             else if (RadioOnceAt.IsChecked == true)
             {
@@ -253,9 +274,10 @@ namespace ShutdownPilot
                     return;
                 }
 
-                result = schedule.ApplyOnceAt(hour, minute);
+                confirmText = $"将在 {hour:00}:{minute:00} 关机（该时刻今天已过则按明天算）。";
+                apply = () => schedule.ApplyOnceAt(hour, minute);
             }
-            else
+            else if (RadioDaily.IsChecked == true)
             {
                 if (!TryParseTime(TextDaily.Text, out var hour, out var minute))
                 {
@@ -263,20 +285,26 @@ namespace ShutdownPilot
                     return;
                 }
 
-                result = schedule.ApplyDaily(hour, minute);
+                confirmText = $"将创建 Windows 计划任务，每天 {hour:00}:{minute:00} 关机。";
+                apply = () => schedule.ApplyDaily(hour, minute);
+            }
+            else
+            {
+                ShowError("请先选择一种定时方式。");
+                return;
             }
 
+            // 确认框是防误触的最后一道闸：默认按钮为【否】，随手一回车不会排下关机任务。
+            var confirm = MessageBox.Show(confirmText + "\n\n确定要安排关机吗？", "ShutdownPilot",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var result = apply();
             if (!result.Ok)
             {
                 ShowError(result.Message);
                 return;
             }
-
-            var state = App.Instance.Store.State;
-            state.RemindAheadMinutes = RemindAheadOptions[Math.Max(0, ComboRemind.SelectedIndex)];
-            state.AutoStart = CheckAutoStart.IsChecked == true;
-            AutoStartService.Set(state.AutoStart);
-            App.Instance.Store.Save();
 
             RefreshStatus();
 
@@ -285,6 +313,20 @@ namespace ShutdownPilot
                 await RefreshDailyTaskStatusAsync();
 
             MessageBox.Show(result.Message, "ShutdownPilot", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        /// <summary>「关机前提醒」改动后立即保存，不需要点【应用】。</summary>
+        private void OnRemindChanged(object sender, SelectionChangedEventArgs e)
+        {
+            // XAML 解析和恢复状态时控件也会变动，那两次不是用户操作
+            if (!IsLoaded || _restoring) return;
+
+            var index = ComboRemind.SelectedIndex;
+            if (index < 0) return;
+
+            var state = App.Instance.Store.State;
+            state.RemindAheadMinutes = RemindAheadOptions[index];
+            App.Instance.Store.Save();
         }
 
         private async void OnCancelShutdown(object sender, RoutedEventArgs e)

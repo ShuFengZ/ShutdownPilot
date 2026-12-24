@@ -43,9 +43,6 @@ namespace ShutdownPilot.Models
         [DataMember]
         public int RemindAheadMinutes { get; set; } = 5;
 
-        [DataMember]
-        public bool AutoStart { get; set; }
-
         /// <summary>本轮计划的提醒是否已弹出，避免每秒重复弹。</summary>
         [DataMember]
         public bool ReminderShown { get; set; }

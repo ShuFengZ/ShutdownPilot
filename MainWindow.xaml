@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="ShutdownPilot — 定时关机"
         Icon="app.ico"
-        Height="620" Width="430"
+        Height="560" Width="470"
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
@@ -38,17 +38,27 @@
                 <GroupBox Header="定时方式" Padding="10">
                     <StackPanel>
 
-                        <!-- 默认选中「不设置」：避免在新电脑上随手点【应用】就排了一个关机任务 -->
-                        <RadioButton x:Name="RadioNone"
-                                     Content="不设置关机计划（只保存下面的选项）"
-                                     GroupName="Mode"
-                                     IsChecked="True"
-                                     Checked="OnModeChanged" />
-                        <RadioButton x:Name="RadioCountdown"
-                                     Content="倒计时"
-                                     GroupName="Mode"
-                                     Checked="OnModeChanged" />
-                        <StackPanel x:Name="PanelCountdown" Margin="22,8,0,14" Visibility="Collapsed">
+                        <!-- 三种方式横排：互斥的短选项，一行看全。默认一个都不选：
+                             配合点【应用】后的确认框，避免随手一点就排下关机任务 -->
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <RadioButton x:Name="RadioCountdown"
+                                         Content="倒计时"
+                                         GroupName="Mode"
+                                         Checked="OnModeChanged"
+                                         Margin="0,0,16,0" />
+                            <RadioButton x:Name="RadioOnceAt"
+                                         Content="指定时刻"
+                                         GroupName="Mode"
+                                         Checked="OnModeChanged"
+                                         Margin="0,0,16,0" />
+                            <RadioButton x:Name="RadioDaily"
+                                         Content="每天固定时刻"
+                                         GroupName="Mode"
+                                         Checked="OnModeChanged" />
+                        </StackPanel>
+
+                        <!-- 下面是当前选中方式对应的输入区，同一时间只显示一个 -->
+                        <StackPanel x:Name="PanelCountdown" Margin="0,0,0,6" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="快捷：" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <ComboBox x:Name="ComboQuick"
@@ -74,25 +84,17 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <RadioButton x:Name="RadioOnceAt"
-                                     Content="指定时刻（只执行一次）"
-                                     GroupName="Mode"
-                                     Checked="OnModeChanged" />
-                        <StackPanel x:Name="PanelOnceAt" Margin="22,8,0,14" Visibility="Collapsed">
+                        <StackPanel x:Name="PanelOnceAt" Margin="0,0,0,6" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBox x:Name="TextOnceAt" Width="76" Text="23:30" TextAlignment="Center" Padding="2" />
                                 <TextBlock Text=" 24 小时制" VerticalAlignment="Center" Margin="6,0,0,0" />
                             </StackPanel>
-                            <TextBlock Text="该时刻今天已过的话，自动按明天计算。"
+                            <TextBlock Text="只执行一次。该时刻今天已过的话，自动按明天计算。"
                                        FontSize="12" Foreground="#8A9A90" Margin="0,6,0,0" />
                         </StackPanel>
 
-                        <RadioButton x:Name="RadioDaily"
-                                     Content="每天固定时刻"
-                                     GroupName="Mode"
-                                     Checked="OnModeChanged" />
-                        <StackPanel x:Name="PanelDaily" Margin="22,8,0,6" Visibility="Collapsed">
+                        <StackPanel x:Name="PanelDaily" Margin="0,0,0,6" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="时间：" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBox x:Name="TextDaily" Width="76" Text="23:30" TextAlignment="Center" Padding="2" />
@@ -121,12 +123,13 @@
                     </StackPanel>
                 </GroupBox>
 
-                <GroupBox Header="其它" Padding="10" Margin="0,14,0,0">
+                <GroupBox Header="其它（改动立即生效，不用点【应用】）" Padding="10" Margin="0,14,0,0">
                     <StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="关机前提醒：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <ComboBox x:Name="ComboRemind" Width="130" SelectedIndex="1">
+                            <ComboBox x:Name="ComboRemind" Width="130" SelectedIndex="1"
+                                      SelectionChanged="OnRemindChanged">
                                 <ComboBoxItem Content="不提醒" />
                                 <ComboBoxItem Content="提前 5 分钟" />
                                 <ComboBoxItem Content="提前 10 分钟" />
@@ -134,8 +137,6 @@
                                 <ComboBoxItem Content="提前 30 分钟" />
                             </ComboBox>
                         </StackPanel>
-
-                        <CheckBox x:Name="CheckAutoStart" Content="开机自动启动 ShutdownPilot" />
 
                         <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#8A9A90"
                                    Text="提示：超过 0 秒的倒计时会由 Windows 强制关闭程序，未保存的文档会丢失。请留意关机前的提醒。" />

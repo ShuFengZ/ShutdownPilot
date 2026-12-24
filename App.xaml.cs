@@ -139,9 +139,10 @@ namespace ShutdownPilot
             var active = DescribeActivePlan();
             if (active.Length > 0)
             {
+                // 默认按钮设为【否】：直接回车会保留计划，避免顺手一回车就把每日关机取消了。
                 var choice = MessageBox.Show(
                     active + "\n\n是否在退出前一并取消？\n选【否】会保留计划，电脑仍将按计划关机。",
-                    "ShutdownPilot", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                    "ShutdownPilot", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
 
                 if (choice == MessageBoxResult.Cancel) return;
 

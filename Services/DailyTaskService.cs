@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security;
+using System.Text;
 
 namespace ShutdownPilot.Services
 {
@@ -9,6 +11,12 @@ namespace ShutdownPilot.Services
     /// 即使本程序没运行、甚至中途重启过电脑，依然有效。
     /// 任务比目标时刻提前 LeadMinutes 触发，并带同样长度的倒计时，
     /// 让 Windows 自己弹出系统级的关机提示 —— 这层提醒不依赖本程序是否在运行。
+    /// 任务通过 XML 定义注册（而不是 schtasks 的命令行参数），
+    /// 因为「到点唤醒电脑」和电池相关的设置命令行根本设不了。
+    /// 登录类型为 S4U（不管用户是否登录都要运行、不存储密码；关机是本地操作，
+    /// 不受 S4U「只能访问本地资源」的限制），并以最高权限运行。
+    /// 实测：非提权进程注册 S4U 或 HighestAvailable 都会「拒绝访问」，
+    /// 所以程序在 app.manifest 里声明 requireAdministrator，启动时提权一次。
     /// </summary>
     internal static class DailyTaskService
     {
@@ -33,16 +41,87 @@ namespace ShutdownPilot.Services
         /// <summary>创建每日任务。失败返回 false。</summary>
         public static bool Create(int hour, int minute)
         {
+            return Create(TaskName, hour, minute);
+        }
+
+        /// <summary>按任务名创建。测试时可以传别的名字，不碰真实任务。</summary>
+        internal static bool Create(string taskName, int hour, int minute)
+        {
+            var xml = BuildTaskXml(hour, minute);
+            var path = Path.Combine(Path.GetTempPath(), "ShutdownPilot-Task.xml");
+
+            try
+            {
+                // 任务计划程序自己导出的 XML 就是 UTF-16，照这个编码写最稳
+                File.WriteAllText(path, xml, Encoding.Unicode);
+                return Run($"/Create /TN \"{taskName}\" /XML \"{path}\" /F") == 0;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("写入任务 XML 失败: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                try { File.Delete(path); }
+                catch { /* 临时文件删不掉也无妨，下次会被覆盖 */ }
+            }
+        }
+
+        /// <summary>
+        /// 任务的 XML 定义。<Settings> 子元素的顺序必须和任务计划程序导出的一致，
+        /// 顺序错了 /Create /XML 会报「格式不正确」。
+        /// 只写非默认项。StartWhenAvailable 保持默认的 false 很重要：
+        /// 错过的触发不能补跑，否则电脑一开机就可能被关机。
+        /// </summary>
+        private static string BuildTaskXml(int hour, int minute)
+        {
             var (triggerHour, triggerMinute) = GetTriggerTime(hour, minute);
+            var startBoundary = $"{DateTime.Today:yyyy-MM-dd}T{triggerHour:00}:{triggerMinute:00}:00";
+            var userId = $@"{Environment.UserDomainName}\{Environment.UserName}";
+            var description = $"ShutdownPilot 每日关机：每天 {hour:00}:{minute:00} 关机（由 ShutdownPilot 创建，到点前 {LeadMinutes} 分钟提醒）";
 
-            // /TR 的值必须是「完整命令行」：引号要同时包住 exe 路径和它的参数。
-            // 只引 exe 的话，/s /t 300 会被 schtasks 当成它自己的参数，
-            // 报「无效参数/选项 - '300'」并创建失败。
-            // /c 的说明自带一层引号，在外层引号里要写成 \"，
-            // schtasks 按命令行规则解析后会把它还原成字面引号传给 shutdown.exe。
-            var arguments = $"/Create /TN \"{TaskName}\" /TR \"{ShutdownExePath} /s /t {LeadMinutes * 60} /c \\\"{ShutdownComment}\\\"\" /SC DAILY /ST {triggerHour:00}:{triggerMinute:00} /F";
+            return $@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <RegistrationInfo>
+    <Author>{Xml(userId)}</Author>
+    <Description>{Xml(description)}</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{startBoundary}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id=""Author"">
+      <UserId>{Xml(userId)}</UserId>
+      <LogonType>S4U</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <WakeToRun>true</WakeToRun>
+  </Settings>
+  <Actions Context=""Author"">
+    <Exec>
+      <Command>{Xml(ShutdownExePath)}</Command>
+      <Arguments>/s /t {LeadMinutes * 60} /c ""{Xml(ShutdownComment)}""</Arguments>
+    </Exec>
+  </Actions>
+</Task>";
+        }
 
-            return Run(arguments) == 0;
+        /// <summary>转义 XML 文本节点里的特殊字符（&amp; &lt; &gt; 引号等）。</summary>
+        private static string Xml(string value)
+        {
+            return SecurityElement.Escape(value) ?? string.Empty;
         }
 
         /// <summary>

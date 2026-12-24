@@ -14,6 +14,8 @@
     <Prefer32Bit>false</Prefer32Bit>
     <!-- exe 图标（7 尺寸，16~256） -->
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- S4U + 最高权限的计划任务注册需要提权（实测非提权「拒绝访问」） -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>

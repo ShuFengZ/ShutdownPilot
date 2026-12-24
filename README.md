@@ -2,30 +2,36 @@
 
 定时关机的小工具：倒计时、指定时刻、每天固定时刻三种方式，关机动作交给 Windows 执行，
 **关掉本程序倒计时照样生效**。
-WPF / .NET Framework 4.8，零第三方依赖，绿色免安装，**不需要管理员权限**。
+WPF / .NET Framework 4.8，零第三方依赖，绿色免安装。
+**需要管理员账户**（启动时一次 UAC 提权）：每日任务按「不管用户是否登录都要运行 + 最高权限」注册，
+非提权进程注册会被系统拒绝（实测）。
 
 ## 功能
 
 - **倒计时**：从现在起 N 小时 N 分后关机，带 30 分钟 / 1 小时 / 1.5 小时 / 2 小时 / 3 小时快捷项
 - **指定时刻**：到某个时间点关机，只执行一次（该时刻今天已过则自动按明天算）
 - **每天固定时刻**：写入 Windows 计划任务，本程序没运行、甚至重启过电脑也照样生效；
-  到点前 5 分钟 Windows 会弹出**系统级**关机提示，不依赖本程序是否在运行
+  未登录 / 注销后也照常执行（S4U 登录类型，不存储密码）；
+  到点前 5 分钟 Windows 会弹出**系统级**关机提示，不依赖本程序是否在运行；
+  电脑处于睡眠时到点会被自动唤醒，用电池供电也照常执行
 - 每日计划任务有**独立的状态显示与删除按钮**：界面实时查询 Windows 里任务是否真的存在，
   一键删除；即使本地状态文件丢了，残留的任务也能从这里清掉
 - 关机由系统执行：倒计时一旦设置就脱离本程序，退出程序、重启后再打开都能读回剩余时间
 - **托盘常驻**：托盘图标上直接显示剩余分钟数，不用点开就能看到还剩多久
 - **关机前提醒**：到期前 5 / 10 / 15 / 30 分钟弹气泡提醒（也可关掉）
 - 托盘右键菜单：打开主窗口 / **延后 10 分钟** / **取消关机** / 退出
-- 可选开机自启（写当前用户注册表 Run 键）
 - 单实例：重复启动不会出现两份程序抢同一个关机计划
 - 关窗口只是收到托盘，不退出进程；真正退出走托盘菜单的「退出」（首次收到托盘时会弹气泡说明）
-- **退出前确认**：若还有计划在生效，会询问是否一并取消，避免把「每天自动关机」遗留在别人的电脑上
-- 界面默认选中「不设置关机计划」，在新电脑上随手点【应用】不会误排关机任务
+- **退出前确认**：若还有计划在生效，会询问是否一并取消，避免把「每天自动关机」遗留在别人的电脑上；
+  默认选中【否】，直接回车会保留计划
+- 点【应用】会先弹出确认框，写明将要安排的关机，确认后才生效（默认按钮为【否】）；
+  刚打开时默认不选中任何定时方式
 
 ## 运行要求
 
 - Windows 10 / 11（Win10 1903+ 自带 .NET Framework 4.8；更老系统需另装 4.8 运行时）
-- **普通用户权限即可**（Users 组默认拥有关机权限，不需要 UAC 提权）
+- **管理员账户**，启动时一次 UAC 同意。原因：每日任务用 S4U + 最高权限注册，
+  实测非提权进程注册这两项中的任何一项都会「拒绝访问」
 - 「每天固定时刻」依赖任务计划程序（Task Scheduler）服务正常运行
 
 ## 构建与运行
@@ -38,7 +44,8 @@ dotnet build -c Release
 也可用 Visual Studio 2022 直接打开 `ShutdownPilot.sln` 构建。
 项目为 SDK 风格 csproj：`net48` + `UseWPF` + `UseWindowsForms`（托盘 NotifyIcon 需要），
 `LangVersion=latest`、`Nullable=enable`、`ImplicitUsings=enable`，
-`AnyCPU / Prefer32Bit=false`（避免 WOW64 文件系统重定向）。
+`AnyCPU / Prefer32Bit=false`（避免 WOW64 文件系统重定向），
+`ApplicationManifest=app.manifest`（`requireAdministrator`，见「技术备注」）。
 
 ## 使用方法
 
@@ -49,8 +56,8 @@ dotnet build -c Release
    - **倒计时**：选快捷项，或自己填小时 / 分钟
    - **指定时刻**：填 `HH:mm`，例如 `23:30`
    - **每天固定时刻**：填 `HH:mm`，会创建一条 Windows 计划任务
-3. 按需调整【关机前提醒】的提前量，勾选【开机自动启动】
-4. 点【应用】
+3. 按需调整【关机前提醒】的提前量（改动后立即生效，不用点【应用】）
+4. 点【应用】，在确认框里核对将要安排的关机后选【是】
 
 设置成功后，顶部状态区开始实时倒数，托盘图标变成剩余分钟数。
 
@@ -96,9 +103,10 @@ dotnet build -c Release
 
 | 选项卡 | 能看到什么 |
 |---|---|
+| **常规** | 选中「不管用户是否登录都要运行」+「不存储密码」+「使用最高权限运行」（S4U + HighestAvailable），未登录 / 注销后也执行 |
 | **触发器** | 每天的触发时刻。注意这里显示的是**目标时刻减 5 分钟**（设了每天 14:30，这里看到的是 14:25），不是设错了 |
 | **操作** | 启动程序 `C:\Windows\System32\shutdown.exe`，参数 `/s /t 300 /c "ShutdownPilot 每日计划关机，打开 ShutdownPilot 可取消"` |
-| **条件** | 底部「电源」一组：**「只有在计算机使用交流电源时才启动此任务」默认是勾上的** —— 用电池供电时任务不会触发，笔记本拔了电源到点就不会关机 |
+| **条件** | 底部「电源」一组：本项目创建的任务**取消了**「只有在计算机使用交流电源时才启动此任务」和「如果计算机改用电池电源，则停止」（`schtasks` 默认是勾上的），用电池也照常触发；「唤醒计算机运行此任务」是勾上的 |
 
 > 不要随手点右侧「操作」面板里的 **【运行】**：它会立刻执行任务里的命令，开始 5 分钟关机倒计时。
 > 误点了可以在本程序里点【取消关机】，或在 cmd 里执行 `shutdown /a`。
@@ -128,7 +136,7 @@ Windows 自己会弹出系统级的关机提示框。本程序没运行时只有
 |---|---|---|
 | 倒计时 | `shutdown.exe /s /t <秒数> /c "ShutdownPilot 计划关机"` | ✅ 依然生效 |
 | 指定时刻 | 同上，只是先算出距目标时刻的秒数 | ✅ 依然生效 |
-| 每天固定时刻 | `schtasks /Create /TN "ShutdownPilot-DailyShutdown" /TR "shutdown.exe /s /t 300 /c \"说明\"" /SC DAILY /ST HH:mm /F`，其中 `/ST` 为目标时刻**减 5 分钟** | ✅ 依然生效 |
+| 每天固定时刻 | 生成任务 XML，用 `schtasks /Create /TN "ShutdownPilot-DailyShutdown" /XML <临时文件> /F` 注册。任务动作是 `shutdown.exe /s /t 300 /c "说明"`，触发时刻为目标时刻**减 5 分钟**，启用「到点唤醒」且不受电池限制 | ✅ 依然生效 |
 
 倒计时和指定时刻本质是同一件事：**在设置的那一刻就把秒数交给了系统**，之后由 Windows
 负责倒计时和执行。所以程序本身不需要一直开着，关掉、重启都不影响。
@@ -138,6 +146,13 @@ Windows 自己会弹出系统级的关机提示框。本程序没运行时只有
 每日模式的计划任务**比目标时刻提前 5 分钟触发**（`DailyTaskService.LeadMinutes`），并带 300 秒倒计时：
 Windows 会在 HH:mm − 5 弹出**系统级**的关机提示框（即使本程序没在运行），到 HH:mm 执行关机。
 这样关机前的警告不再只依赖托盘气泡 —— 气泡只有本程序在运行时才有，而且容易被忽略。
+
+任务还启用了「唤醒计算机运行此任务」并取消了两条电池限制：电脑处于**睡眠**时到点会被自动唤醒执行，
+用电池供电时也照常执行。之所以用 XML 注册而不是 `schtasks /Create` 的命令行参数，就是因为这几项设置
+在命令行里没有对应的开关。登录类型为 **S4U**（「不管用户是否登录都要运行」+「不存储密码」），
+并以**最高权限**运行：注销 / 未登录（比如重启后停在登录界面）也照常执行；
+关机是本地操作，不受 S4U「只能访问本地资源」的限制。代价是程序要提权运行（启动时一次 UAC），
+账户必须是管理员。
 
 ### 状态记录
 
@@ -170,17 +185,17 @@ Windows 会在 HH:mm − 5 弹出**系统级**的关机提示框（即使本程�
 ```
 ShutdownPilot.csproj / ShutdownPilot.sln
 app.ico                       应用图标（7 尺寸 16~256；ApplicationIcon 嵌入 exe + Resource 供窗口标题栏）
+app.manifest                  requireAdministrator 提权清单（S4U + 最高权限的任务注册需要提权）
 App.xaml(.cs)                 单实例 Mutex、托盘与服务装配、关窗不退出
 MainWindow.xaml(.cs)          主界面（代码后置，中文界面）
 Models/
   AppState.cs                 ScheduleMode 枚举 + 可序列化的状态对象
 Services/
   ShutdownService.cs          shutdown.exe 封装（安排 / 取消，返回退出码）
-  DailyTaskService.cs         schtasks.exe 封装（每日计划任务的建 / 删 / 查）
+  DailyTaskService.cs         schtasks.exe 封装（每日计划任务：XML 注册 / 删 / 查，含到点唤醒）
   ScheduleService.cs          调度核心：每秒计时、提前提醒、状态自愈、界面文字
   StateStore.cs               state.json 读写（临时文件替换写入）
   TrayService.cs              托盘图标（GDI+ 实时绘制剩余时间）+ 右键菜单 + 气泡
-  AutoStartService.cs         开机自启（HKCU Run 键）
   NativeMethods.cs            DestroyIcon
 ```
 
@@ -193,7 +208,7 @@ Services/
   `ShutdownPilot.exe.config` 可带可不带：它只声明「需要 .NET Framework 4.8」，不带时程序照样运行，
   区别仅在没装 4.8 的老系统上 —— 带了会得到清晰的「请安装 4.8」提示，不带则是含义不明的报错。
   Win10 1903+ / Win11 自带 4.8，发给这类机器只传 exe 即可
-- 程序**不需要管理员权限**，普通账户就能跑
+- 程序**需要管理员账户**，启动时一次 UAC 同意（每日任务的 S4U + 最高权限注册需要提权，见「技术备注」）
 
 ### 测试时务必注意
 
@@ -205,27 +220,25 @@ Services/
 
 ### 测试后必须清理（很重要）
 
-程序会在系统里留下两类东西，测完请清干净：
+程序会在系统里留下几样东西，测完请清干净：
 
 | 残留 | 怎么清 |
 |---|---|
 | Windows 计划任务 `ShutdownPilot-DailyShutdown` | 程序里【每天固定时刻】→【删除计划任务】；或命令行 `schtasks /Delete /TN ShutdownPilot-DailyShutdown /F` |
-| 开机自启注册表项 | 程序里取消勾选【开机自动启动】；或 `reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ShutdownPilot /f` |
 | 待执行的系统关机 | 程序里点【取消关机】；或 `shutdown /a` |
 | 配置目录 `%LOCALAPPDATA%\ShutdownPilot\` | 直接删除整个文件夹即可 |
 
-最省事的做法：**退出程序时选【是】**（退出前会询问是否取消计划），再手动取消一次「开机自动启动」的勾选。
+最省事的做法：**退出程序时选【是】**（退出前会询问是否取消计划）。
 
 ### 一键自检
 
 测试前后可以用这一条命令确认系统是干净的：
 
 ```powershell
-schtasks /Query /TN ShutdownPilot-DailyShutdown; shutdown /a; `
-  Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" | Select-Object ShutdownPilot
+schtasks /Query /TN ShutdownPilot-DailyShutdown; shutdown /a
 ```
 
-三条都没有输出/报「找不到」即为干净。
+两条都没有输出/报「找不到」即为干净。
 
 ## 已知限制
 
@@ -238,8 +251,13 @@ schtasks /Query /TN ShutdownPilot-DailyShutdown; shutdown /a; `
   所以【取消关机】做成始终可点的幂等操作
 - **每日模式不支持「今晚跳过」**：删除计划任务是**整条删掉**，下次要恢复得重新设置。
   也不支持【延后 10 分钟】——计划任务到点即关，没有延后的余地。
-- 每日计划任务按默认方式创建：**仅在当前用户登录时运行**，未登录的锁屏状态也能关机，
-  但未登录的完全注销状态不会执行。
+- 每日计划任务用 S4U + 最高权限，**未登录 / 注销后也执行**；代价是程序本身需要管理员账户、
+  启动时一次 UAC，普通账户跑不了
+- 电脑处于**睡眠**时到点会被唤醒执行（依赖电源计划里的「允许使用唤醒定时器」，
+  部分笔记本的节能计划可能关闭了它）；**完全关机 / 休眠**时无法唤醒，错过的触发**不会补跑**
+  （有意如此 —— 补跑等于用户一开机 / 开盖就被告知 5 分钟后关机）。
+  休眠能否被唤醒取决于固件是否支持 RTC 唤醒、是否接交流电，与登录类型 / 权限无关 ——
+  「不管用户是否登录都要运行 + 最高权限」改变不了这一点
 - 只做**关机**，不支持重启、休眠、睡眠、注销。
 - 关机提醒是托盘气泡，如果系统开了「专注助手 / 勿扰」可能看不到。每日模式不受此影响 ——
   它的提醒是 Windows 自己弹的系统级提示框
@@ -258,10 +276,6 @@ shutdown /a
 
 # 查看每日计划任务是否存在
 schtasks /Query /TN "ShutdownPilot-DailyShutdown"
-
-# 查看开机自启项
-Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" |
-    Select-Object -Property ShutdownPilot
 
 # 查看程序状态文件
 Get-Content "$env:LOCALAPPDATA\ShutdownPilot\state.json"
@@ -324,13 +338,28 @@ Get-Content "$env:LOCALAPPDATA\ShutdownPilot\state.json"
   都会去读 `Icon.Handle`，先释放图标就会抛
   `ObjectDisposedException: 无法访问已释放的对象，对象名: "Icon"`。
   换 `Icon` 时同理：先把新图标赋给 `NotifyIcon.Icon`，再释放旧的
-- **`schtasks /TR` 里再嵌一层引号要写成 `\"`**：每日任务的 `/TR` 是
-  `"shutdown.exe /s /t 300 /c \"说明\""`，`/c` 自带的引号必须转义，schtasks 按命令行规则解析后
-  会把它还原成字面引号传给 shutdown.exe。实测任务 XML 里存的是
-  `<Arguments>/s /t 300 /c "说明"</Arguments>`，中文完整；真实触发时
-  Windows 弹出的关机提示框里这段文字也显示正常
+- **开机自启功能已移除**：早期版本会把本程序写进 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，
+  用过的机器升级后可以这样清掉：`reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ShutdownPilot /f`。
+  旧的状态文件里的 `AutoStart` 字段会被反序列化器忽略，不需要手动处理
+- **`schtasks /Create` 的命令行参数设不了「到点唤醒」和电池选项**：`WakeToRun`、`DisallowStartIfOnBatteries`
+  都没有对应开关，所以每日任务改为生成 XML 再用 `/Create /XML` 注册（`DailyTaskService.BuildTaskXml`）。
+  改用 XML 之前走的是 `/TR` 命令行，那时 `/c` 自带的引号必须转义成 `\"`，这条经验仍适用于任何往 `/TR`
+  里嵌引号的场合；XML 里直接写字面引号即可
+- **任务 XML 的 `<Settings>` 子元素顺序不能乱**：任务计划程序按 schema 顺序校验，顺序错了报「格式不正确」。
+  最稳的做法是导出一份系统自己的任务 XML 照着排。本项目只写非默认的四项，顺序为
+  `DisallowStartIfOnBatteries` → `StopIfGoingOnBatteries` → `MultipleInstancesPolicy` → `WakeToRun`
+- **`StartWhenAvailable` 必须保持 false**：它让错过的触发「尽快补跑」，而本任务的执行效果是关机 ——
+  补跑等于用户一开机就被告知 5 分钟后关机
+- **测试 `DailyTaskService.Create` 不要动真实任务**：`Create` 有一个按任务名的重载，可以用反射加载
+  编译后的 exe 调用 `Create(string, int, int)` 传临时任务名，查完删掉，真实任务不受影响
 - **计划任务的提前量按一天取模**：目标 00:03 → 触发 23:58。「每天 23:58」和「每天 00:03 提前 5 分钟」
   是同一件事，不需要动日期
 - **用 PowerShell 捕获 `schtasks` 输出要显式指定 GBK**：重定向时它按系统 ANSI 代码页输出，
   和 `[Console]::OutputEncoding` 设成什么无关。不指定 `StandardOutputEncoding = GetEncoding(936)`
   的话，中文会变成乱码，看起来像是参数传坏了，实际只是解码错了
+- **非提权进程注册 S4U / HighestAvailable 会「拒绝访问」**：实测管理员账户的非提权令牌下，
+  「不管用户是否登录都要运行」（S4U）和「使用最高权限运行」哪怕只改一项，`schtasks /Create /XML`
+  都被拒绝；两项一起改也一样。所以 `app.manifest` 声明 `requireAdministrator`，启动时提权一次，
+  注册 / 删除 / 查询就都在提权上下文里。任务 XML 用 `S4U` 而不是 `Password`，
+  避免把用户密码存进任务凭据（改密码后任务会静默失败）；S4U 的代价是「只能访问本地资源」，
+  关机是本地操作，不受影响
