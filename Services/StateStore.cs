@@ -92,7 +92,13 @@ namespace ShutdownPilot.Services
                 var serializer = new DataContractJsonSerializer(typeof(AppState));
                 using (var stream = File.OpenRead(FilePath))
                 {
-                    return serializer.ReadObject(stream) as AppState;
+                    var state = serializer.ReadObject(stream) as AppState;
+
+                    // DCJS 不校验枚举范围，手改/损坏的文件可能给出越界的星期值
+                    if (state != null && ((int)state.WeeklyDay < 0 || (int)state.WeeklyDay > 6))
+                        state.WeeklyDay = DayOfWeek.Friday;
+
+                    return state;
                 }
             }
             catch (Exception ex)

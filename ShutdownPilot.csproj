@@ -31,4 +31,38 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
+  <!-- Release 构建后自动归档一份带时间戳的副本到 builds\，只保留最新一份（旧的删掉）。
+       标准输出路径不变（分发流程不受影响）。marker 记录上次归档时 exe 的写入时间，
+       增量空构建（exe 没变）不会重复归档。 -->
+  <Target Name="ArchiveTimestampedBuild" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup Condition="Exists('$(TargetPath)')">
+      <BuildStamp>$([System.DateTime]::Now.ToString('yyyyMMdd-HHmmss'))</BuildStamp>
+      <ArchiveDir>$(MSBuildProjectDirectory)\builds</ArchiveDir>
+      <ArchiveBase>$(ArchiveDir)\ShutdownPilot-$(BuildStamp)</ArchiveBase>
+      <ArchiveMarker>$(ArchiveDir)\.last-archive</ArchiveMarker>
+      <!-- GetLastWriteTimeUtc 不在 MSBuild 属性函数白名单里，用本地时间版；只比较相等性，无时区问题 -->
+      <ExeWriteTicks>$([System.IO.File]::GetLastWriteTime('$(TargetPath)').Ticks)</ExeWriteTicks>
+      <LastArchivedTicks Condition="Exists('$(ArchiveMarker)')">$([System.IO.File]::ReadAllText('$(ArchiveMarker)').Trim())</LastArchivedTicks>
+      <ShouldArchive Condition="'$(ExeWriteTicks)' != '$(LastArchivedTicks)'">true</ShouldArchive>
+    </PropertyGroup>
+    <!-- 只保留最新一份：先删旧归档（排除本次要写的文件名，防同一秒内重建误删） -->
+    <ItemGroup Condition="'$(ShouldArchive)' == 'true'">
+      <OldArchives Include="$(ArchiveDir)\ShutdownPilot-*.exe" Exclude="$(ArchiveBase).exe" />
+      <OldArchives Include="$(ArchiveDir)\ShutdownPilot-*.exe.config" Exclude="$(ArchiveBase).exe.config" />
+      <OldArchives Include="$(ArchiveDir)\ShutdownPilot-*.pdb" Exclude="$(ArchiveBase).pdb" />
+    </ItemGroup>
+    <Delete Files="@(OldArchives)" Condition="'$(ShouldArchive)' == 'true'" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(ArchiveBase).exe"
+          Condition="'$(ShouldArchive)' == 'true'" />
+    <!-- config 必须叫 <exe名>.exe.config，改名后的 exe 才找得到它 -->
+    <Copy SourceFiles="$(TargetPath).config" DestinationFiles="$(ArchiveBase).exe.config"
+          Condition="'$(ShouldArchive)' == 'true' And Exists('$(TargetPath).config')" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFiles="$(ArchiveBase).pdb"
+          Condition="'$(ShouldArchive)' == 'true' And Exists('$(TargetDir)$(TargetName).pdb')" />
+    <WriteLinesToFile File="$(ArchiveMarker)" Lines="$(ExeWriteTicks)" Overwrite="true"
+                      Condition="'$(ShouldArchive)' == 'true'" />
+    <Message Importance="high" Text="已归档构建: $(ArchiveBase).exe"
+             Condition="'$(ShouldArchive)' == 'true'" />
+  </Target>
+
 </Project>

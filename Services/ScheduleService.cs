@@ -30,11 +30,14 @@ namespace ShutdownPilot.Services
 
         public void Start()
         {
-            // 每日模式的自愈：计划任务被用户在任务计划程序里手动删掉时补回来。
+            // 每日/每周模式的自愈：计划任务被用户在任务计划程序里手动删掉时补回来。
             var state = _store.State;
-            if (state.Mode == ScheduleMode.Daily && !DailyTaskService.Exists())
+            if (IsRecurring(state.Mode) && !DailyTaskService.Exists())
             {
-                DailyTaskService.Create(state.DailyHour, state.DailyMinute);
+                if (state.Mode == ScheduleMode.Daily)
+                    DailyTaskService.Create(state.DailyHour, state.DailyMinute);
+                else
+                    DailyTaskService.CreateWeekly(state.WeeklyDay, state.DailyHour, state.DailyMinute);
             }
 
             _timer.Start();
@@ -55,7 +58,7 @@ namespace ShutdownPilot.Services
                 return (false, $"倒计时最多 {MaxScheduleSeconds / 86400} 天。");
 
             if (!DropDailyTaskIfAny())
-                return (false, "原来的每日计划任务删除失败，请到「任务计划程序」中手动删除。");
+                return (false, "原来的每日/每周计划任务删除失败，请到「任务计划程序」中手动删除。");
 
             var seconds = (int)totalSeconds;
             var code = ShutdownService.Schedule(seconds);
@@ -78,7 +81,7 @@ namespace ShutdownPilot.Services
                 return (false, "时间格式不正确。");
 
             if (!DropDailyTaskIfAny())
-                return (false, "原来的每日计划任务删除失败，请到「任务计划程序」中手动删除。");
+                return (false, "原来的每日/每周计划任务删除失败，请到「任务计划程序」中手动删除。");
 
             var now = DateTime.Now;
             var target = now.Date.AddHours(hour).AddMinutes(minute);
@@ -136,6 +139,44 @@ namespace ShutdownPilot.Services
             return (true, $"已设置：每天 {hour:00}:{minute:00} 关机，Windows 会在 {triggerHour:00}:{triggerMinute:00} 弹出系统提示。");
         }
 
+        /// <summary>设置每周固定时刻关机（由计划任务执行，只在选定的星期几触发）。</summary>
+        public (bool Ok, string Message) ApplyWeekly(DayOfWeek day, int hour, int minute)
+        {
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59)
+                return (false, "时间格式不正确。");
+            if ((int)day < 0 || (int)day > 6)
+                return (false, "星期选择不正确。");
+
+            // 与 ApplyDaily 相同的顺序：先取消还在跑的系统倒计时，再建任务。
+            // 反过来一旦取消失败，任务已建成却不记入状态，界面会毫不知情。
+            var pending = ShutdownService.Abort();
+            if (pending != 0 && pending != ShutdownService.ErrorNoShutdownInProgress)
+                return (false, "取消原来的倒计时失败，请手动执行 shutdown /a。");
+
+            if (!DailyTaskService.CreateWeekly(day, hour, minute))
+            {
+                // 倒计时已取消而任务没建成：把原来的倒计时排回去（本地没有记录时是空操作）。
+                RestoreCountdown();
+                return (false, "创建 Windows 计划任务失败，请确认 schtasks.exe 可用。");
+            }
+
+            var state = _store.State;
+            state.Mode = ScheduleMode.Weekly;
+            state.DailyHour = hour;
+            state.DailyMinute = minute;
+            state.WeeklyDay = day;
+            state.DeadlineUtc = null;
+            state.ReminderShown = false;
+            state.DailyReminderDate = null;
+            _store.Save();
+
+            var (triggerHour, triggerMinute) = DailyTaskService.GetTriggerTime(hour, minute);
+            // 目标在 00:00~00:04 时触发星期会回退一天，文案里如实说明
+            var triggerDay = DailyTaskService.GetTriggerDayOfWeek(day, hour, minute);
+            return (true, $"已设置：每周{WeekdayText.Chinese(day)} {hour:00}:{minute:00} 关机，"
+                          + $"Windows 会在每周{WeekdayText.Chinese(triggerDay)} {triggerHour:00}:{triggerMinute:00} 弹出系统提示。");
+        }
+
         /// <summary>
         /// 取消一切：既撤销系统里待执行的关机，也删除每日计划任务。
         /// 不依赖本地状态记录 —— 哪怕 state.json 丢了，只要系统里还有东西就能清掉。
@@ -162,7 +203,7 @@ namespace ShutdownPilot.Services
                 if (!DailyTaskService.Delete())
                     return (false, "删除每日计划任务失败，请到「任务计划程序」中手动删除。");
 
-                cancelled.Add("已删除每日关机计划任务");
+                cancelled.Add("已删除每日/每周关机计划任务");
             }
 
             ClearPlan();
@@ -174,7 +215,7 @@ namespace ShutdownPilot.Services
         }
 
         /// <summary>
-        /// 删除 Windows 里的每日关机计划任务。
+        /// 删除 Windows 里的每日/每周关机计划任务。
         /// 不依赖本地状态记录 —— 即使 state.json 丢了，也能把残留的任务清掉。
         /// </summary>
         public (bool Ok, string Message) DeleteDailyTask()
@@ -182,10 +223,10 @@ namespace ShutdownPilot.Services
             if (!DailyTaskService.Delete())
                 return (false, "删除计划任务失败：任务可能已不存在，或 schtasks.exe 不可用。");
 
-            if (_store.State.Mode == ScheduleMode.Daily)
+            if (IsRecurring(_store.State.Mode))
                 ClearPlan();
 
-            return (true, "已删除 Windows 计划任务，不再每天自动关机。");
+            return (true, "已删除 Windows 计划任务，不再按每日/每周计划自动关机。");
         }
 
         /// <summary>延后若干分钟。每日模式下由计划任务执行，无法延后。</summary>
@@ -230,6 +271,9 @@ namespace ShutdownPilot.Services
 
                 case ScheduleMode.Daily:
                     return $"每天 {state.DailyHour:00}:{state.DailyMinute:00}";
+
+                case ScheduleMode.Weekly:
+                    return $"每周{WeekdayText.Chinese(state.WeeklyDay)} {state.DailyHour:00}:{state.DailyMinute:00}";
             }
 
             return "未设置关机计划";
@@ -263,7 +307,7 @@ namespace ShutdownPilot.Services
                 {
                     // 下次执行的时刻：今天的还没过就是今天，否则是明天。
                     var now = DateTime.Now;
-                    var today = GetDailyTarget(state, now);
+                    var today = GetTodayTarget(state, now);
                     var isToday = today > now;
                     var next = isToday ? today : today.AddDays(1);
                     var until = next - now;
@@ -273,6 +317,27 @@ namespace ShutdownPilot.Services
                         : $"{Math.Max(1, (int)Math.Ceiling(until.TotalMinutes))} 分钟";
 
                     return $"下次：{(isToday ? "今天" : "明天")} {next:HH:mm}，约 {remainText} 后。"
+                           + $"由 Windows 计划任务执行，本程序未运行时同样有效；到点前 {DailyTaskService.LeadMinutes} 分钟 Windows 会弹出系统提示。";
+                }
+
+                case ScheduleMode.Weekly:
+                {
+                    var now = DateTime.Now;
+                    var next = GetNextWeeklyTarget(state, now);
+                    var until = next - now;
+
+                    // 每周的下次可能远在 ~7 天后，剩余时间文字要有「天」档
+                    var remainText = until.Days >= 1
+                        ? $"{until.Days} 天 {until.Hours} 小时"
+                        : until.TotalHours >= 1
+                            ? $"{(int)until.TotalHours} 小时 {until.Minutes} 分"
+                            : $"{Math.Max(1, (int)Math.Ceiling(until.TotalMinutes))} 分钟";
+
+                    var dayText = next.Date == now.Date
+                        ? "今天"
+                        : $"{next:MM 月 dd 日}（{WeekdayText.Chinese(next.DayOfWeek)}）";
+
+                    return $"下次：{dayText} {next:HH:mm}，约 {remainText} 后。"
                            + $"由 Windows 计划任务执行，本程序未运行时同样有效；到点前 {DailyTaskService.LeadMinutes} 分钟 Windows 会弹出系统提示。";
                 }
 
@@ -309,6 +374,9 @@ namespace ShutdownPilot.Services
 
                 case ScheduleMode.Daily:
                     return $"ShutdownPilot - 每天 {state.DailyHour:00}:{state.DailyMinute:00} 关机";
+
+                case ScheduleMode.Weekly:
+                    return $"ShutdownPilot - 每周{WeekdayText.Chinese(state.WeeklyDay)} {state.DailyHour:00}:{state.DailyMinute:00} 关机";
             }
 
             return "ShutdownPilot - 未设置关机计划";
@@ -330,6 +398,7 @@ namespace ShutdownPilot.Services
             }
 
             if (state.Mode == ScheduleMode.Daily) return "日";
+            if (state.Mode == ScheduleMode.Weekly) return "周";
 
             return "电";
         }
@@ -375,19 +444,26 @@ namespace ShutdownPilot.Services
                     }
                 }
             }
-            else if (state.Mode == ScheduleMode.Daily)
+            else if (IsRecurring(state.Mode))
             {
                 var now = DateTime.Now;
-                var target = GetDailyTarget(state, now);
 
-                if (state.DailyReminderDate != now.Date
-                    && now >= target.AddMinutes(-state.RemindAheadMinutes)
-                    && now < target)
+                // 每周模式只在目标星期几提醒。必须用「今天的时刻」而不是「下次发生时刻」：
+                // 提醒窗口跨午夜时（目标 00:0x、提前 30 分钟），下次发生时刻的算法
+                // 会因日期守卫在午夜翻转而弹两次。
+                if (state.Mode == ScheduleMode.Daily || now.DayOfWeek == state.WeeklyDay)
                 {
-                    state.DailyReminderDate = now.Date;
-                    _store.Save();
-                    ReminderDue?.Invoke(target - now);
-                    changed = true;
+                    var target = GetTodayTarget(state, now);
+
+                    if (state.DailyReminderDate != now.Date
+                        && now >= target.AddMinutes(-state.RemindAheadMinutes)
+                        && now < target)
+                    {
+                        state.DailyReminderDate = now.Date;
+                        _store.Save();
+                        ReminderDue?.Invoke(target - now);
+                        changed = true;
+                    }
                 }
             }
 
@@ -395,10 +471,30 @@ namespace ShutdownPilot.Services
             Changed?.Invoke();
         }
 
-        /// <summary>今天对应的每日关机时刻。Tick 的提醒判断和界面的「下次」文字共用，避免两边算法不一致。</summary>
-        private static DateTime GetDailyTarget(AppState state, DateTime now)
+        /// <summary>今天对应的重复关机时刻。Tick 的提醒判断和界面的「下次」文字共用，避免两边算法不一致。</summary>
+        private static DateTime GetTodayTarget(AppState state, DateTime now)
         {
             return now.Date.AddHours(state.DailyHour).AddMinutes(state.DailyMinute);
+        }
+
+        /// <summary>
+        /// 下次每周关机时刻（仅供界面显示，Tick 的提醒判断不能用它）。
+        /// 今天星期匹配且时刻未过就是今天，否则是下一个匹配的星期几。
+        /// </summary>
+        private static DateTime GetNextWeeklyTarget(AppState state, DateTime now)
+        {
+            var today = GetTodayTarget(state, now);
+            if (now.DayOfWeek == state.WeeklyDay && today > now) return today;
+
+            var days = ((int)state.WeeklyDay - (int)now.DayOfWeek + 7) % 7;
+            if (days == 0) days = 7; // 今天星期匹配但时刻已过 → 下周
+            return now.Date.AddDays(days).AddHours(state.DailyHour).AddMinutes(state.DailyMinute);
+        }
+
+        /// <summary>每日/每周都是由计划任务驱动的重复模式，多处逻辑共用。</summary>
+        private static bool IsRecurring(ScheduleMode mode)
+        {
+            return mode == ScheduleMode.Daily || mode == ScheduleMode.Weekly;
         }
 
         private bool ShouldRemind(TimeSpan remain)
@@ -407,10 +503,10 @@ namespace ShutdownPilot.Services
             return ahead > 0 && remain <= TimeSpan.FromMinutes(ahead);
         }
 
-        /// <summary>当前是每日模式时删掉计划任务；其它模式直接返回 true。</summary>
+        /// <summary>当前是每日/每周模式时删掉计划任务；其它模式直接返回 true。</summary>
         private bool DropDailyTaskIfAny()
         {
-            return _store.State.Mode != ScheduleMode.Daily || DailyTaskService.Delete();
+            return !IsRecurring(_store.State.Mode) || DailyTaskService.Delete();
         }
 
         /// <summary>

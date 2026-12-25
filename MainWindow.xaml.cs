@@ -76,18 +76,20 @@ namespace ShutdownPilot
                 RadioCountdown.IsChecked = false;
                 RadioOnceAt.IsChecked = false;
                 RadioDaily.IsChecked = false;
+                RadioWeekly.IsChecked = false;
                 UpdateModePanels();
             }
 
             _shownMode = state.Mode;
 
-            if (_dailyTaskExists && state.Mode != ScheduleMode.Daily)
+            if (_dailyTaskExists && state.Mode != ScheduleMode.Daily && state.Mode != ScheduleMode.Weekly)
             {
                 // Windows 里留着计划任务，本地却没有记录 —— 必须如实提示，
-                // 否则界面显示"未设置关机计划"而电脑其实每天都会关。
-                StatusText.Text = "存在每日关机计划任务";
-                StatusDetail.Text = "Windows 计划任务程序里仍有 ShutdownPilot 的每日关机任务，但本程序没有它的记录。"
-                                    + "可到「每天固定时刻」中查看并删除。";
+                // 否则界面显示"未设置关机计划"而电脑其实仍会按计划关机。
+                // 查询接口分不出任务是每日还是每周，文案不妄断。
+                StatusText.Text = "存在自动关机计划任务";
+                StatusDetail.Text = "Windows 计划任务程序里仍有 ShutdownPilot 的关机任务（每日或每周），但本程序没有它的记录。"
+                                    + "可到「每天固定时刻」或「每周固定时刻」中查看并删除。";
             }
             else
             {
@@ -127,7 +129,7 @@ namespace ShutdownPilot
         private async void OnDeleteDailyTask(object sender, RoutedEventArgs e)
         {
             var confirm = MessageBox.Show(
-                "确定删除 Windows 计划任务吗？删除后将不再每天自动关机。",
+                "确定删除 Windows 计划任务吗？删除后将不再按每日/每周计划自动关机。",
                 "ShutdownPilot", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
             if (confirm != MessageBoxResult.Yes) return;
@@ -175,6 +177,12 @@ namespace ShutdownPilot
                         RadioDaily.IsChecked = true;
                         TextDaily.Text = $"{state.DailyHour:00}:{state.DailyMinute:00}";
                         break;
+
+                    case ScheduleMode.Weekly:
+                        RadioWeekly.IsChecked = true;
+                        TextWeekly.Text = $"{state.DailyHour:00}:{state.DailyMinute:00}";
+                        ComboWeekday.SelectedIndex = WeekdayText.ToComboIndex(state.WeeklyDay);
+                        break;
                 }
 
                 var index = Array.IndexOf(RemindAheadOptions, state.RemindAheadMinutes);
@@ -190,6 +198,14 @@ namespace ShutdownPilot
 
         private void OnModeChanged(object sender, RoutedEventArgs e)
         {
+            // 从每日切到每周时把共用的时刻带过去，免得用户重填（恢复状态时不做）
+            if (!_restoring && TextWeekly != null && RadioWeekly.IsChecked == true
+                && App.Instance.Store.State.Mode == ScheduleMode.Daily)
+            {
+                var state = App.Instance.Store.State;
+                TextWeekly.Text = $"{state.DailyHour:00}:{state.DailyMinute:00}";
+            }
+
             UpdateModePanels();
         }
 
@@ -197,11 +213,16 @@ namespace ShutdownPilot
         private void UpdateModePanels()
         {
             // XAML 解析过程中 Checked 会先于面板创建触发，这里必须判空。
-            if (PanelCountdown == null) return;
+            if (PanelCountdown == null || PanelWeekly == null || PanelTaskStatus == null) return;
 
             PanelCountdown.Visibility = RadioCountdown.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PanelOnceAt.Visibility = RadioOnceAt.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PanelDaily.Visibility = RadioDaily.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PanelWeekly.Visibility = RadioWeekly.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+            // 每日/每周共用同一条计划任务，状态区在两种模式下都显示
+            PanelTaskStatus.Visibility = RadioDaily.IsChecked == true || RadioWeekly.IsChecked == true
+                ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void OnQuickChanged(object sender, SelectionChangedEventArgs e)
@@ -288,6 +309,18 @@ namespace ShutdownPilot
                 confirmText = $"将创建 Windows 计划任务，每天 {hour:00}:{minute:00} 关机。";
                 apply = () => schedule.ApplyDaily(hour, minute);
             }
+            else if (RadioWeekly.IsChecked == true)
+            {
+                if (!TryParseTime(TextWeekly.Text, out var hour, out var minute))
+                {
+                    ShowError("时间格式应为 HH:mm，例如 23:30。");
+                    return;
+                }
+
+                var day = WeekdayText.FromComboIndex(Math.Max(0, ComboWeekday.SelectedIndex));
+                confirmText = $"将创建 Windows 计划任务，每周{WeekdayText.Chinese(day)} {hour:00}:{minute:00} 关机。";
+                apply = () => schedule.ApplyWeekly(day, hour, minute);
+            }
             else
             {
                 ShowError("请先选择一种定时方式。");
@@ -308,8 +341,8 @@ namespace ShutdownPilot
 
             RefreshStatus();
 
-            // 每日模式刚改过计划任务，重新查一次真实状态
-            if (RadioDaily.IsChecked == true)
+            // 每日/每周模式刚改过计划任务，重新查一次真实状态
+            if (RadioDaily.IsChecked == true || RadioWeekly.IsChecked == true)
                 await RefreshDailyTaskStatusAsync();
 
             MessageBox.Show(result.Message, "ShutdownPilot", MessageBoxButton.OK, MessageBoxImage.Information);

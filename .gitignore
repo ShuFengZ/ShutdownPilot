@@ -2,6 +2,9 @@
 bin/
 obj/
 
+# 构建的时间戳归档（本地保留历史版本，不随仓库分发）
+builds/
+
 # Visual Studio 的本地状态
 .vs/
 *.user

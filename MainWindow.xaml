@@ -54,6 +54,11 @@
                             <RadioButton x:Name="RadioDaily"
                                          Content="每天固定时刻"
                                          GroupName="Mode"
+                                         Checked="OnModeChanged"
+                                         Margin="0,0,16,0" />
+                            <RadioButton x:Name="RadioWeekly"
+                                         Content="每周固定时刻"
+                                         GroupName="Mode"
                                          Checked="OnModeChanged" />
                         </StackPanel>
 
@@ -102,23 +107,46 @@
                             </StackPanel>
                             <TextBlock Text="写入 Windows 计划任务，本程序没运行、甚至重启过电脑也照样生效。到点前 5 分钟 Windows 会弹出系统提示。"
                                        FontSize="12" Foreground="#8A9A90" Margin="0,6,0,0" TextWrapping="Wrap" />
-
-                            <!-- 计划任务的真实状态：以查询 Windows 的结果为准，不看本地记录 -->
-                            <Border Background="#F5F7F6" CornerRadius="6" Padding="10,8" Margin="0,10,0,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="DailyTaskStatusText"
-                                               Text="计划任务状态：正在检查…"
-                                               VerticalAlignment="Center"
-                                               FontSize="13" />
-                                    <Button x:Name="ButtonDeleteDailyTask"
-                                            Content="删除计划任务"
-                                            Margin="12,0,0,0"
-                                            Padding="12,4"
-                                            IsEnabled="False"
-                                            Click="OnDeleteDailyTask" />
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
+
+                        <StackPanel x:Name="PanelWeekly" Margin="0,0,0,6" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="星期：" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ComboBox x:Name="ComboWeekday" Width="80" SelectedIndex="4">
+                                    <ComboBoxItem Content="周一" />
+                                    <ComboBoxItem Content="周二" />
+                                    <ComboBoxItem Content="周三" />
+                                    <ComboBoxItem Content="周四" />
+                                    <ComboBoxItem Content="周五" />
+                                    <ComboBoxItem Content="周六" />
+                                    <ComboBoxItem Content="周日" />
+                                </ComboBox>
+                                <TextBlock Text="时间：" VerticalAlignment="Center" Margin="16,0,8,0" />
+                                <TextBox x:Name="TextWeekly" Width="76" Text="23:30" TextAlignment="Center" Padding="2" />
+                                <TextBlock Text=" 24 小时制" VerticalAlignment="Center" Margin="6,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Text="每周只在选定的那一天关机。写入 Windows 计划任务，本程序没运行也照样生效。到点前 5 分钟 Windows 会弹出系统提示。"
+                                       FontSize="12" Foreground="#8A9A90" Margin="0,6,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <!-- 计划任务的真实状态：以查询 Windows 的结果为准，不看本地记录。
+                             每日/每周共用同一条任务，这个状态区在两种模式下都显示 -->
+                        <Border x:Name="PanelTaskStatus"
+                                Background="#F5F7F6" CornerRadius="6" Padding="10,8" Margin="0,10,0,0"
+                                Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="DailyTaskStatusText"
+                                           Text="计划任务状态：正在检查…"
+                                           VerticalAlignment="Center"
+                                           FontSize="13" />
+                                <Button x:Name="ButtonDeleteDailyTask"
+                                        Content="删除计划任务"
+                                        Margin="12,0,0,0"
+                                        Padding="12,4"
+                                        IsEnabled="False"
+                                        Click="OnDeleteDailyTask" />
+                            </StackPanel>
+                        </Border>
 
                     </StackPanel>
                 </GroupBox>

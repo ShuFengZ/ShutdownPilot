@@ -16,7 +16,10 @@ namespace ShutdownPilot.Models
         OnceAt = 2,
 
         /// <summary>每天固定时刻：由 Windows 计划任务驱动，本程序不在也能生效。</summary>
-        Daily = 3
+        Daily = 3,
+
+        /// <summary>每周固定时刻：同样由 Windows 计划任务驱动，只在选定的星期几触发。</summary>
+        Weekly = 4
     }
 
     /// <summary>
@@ -33,11 +36,28 @@ namespace ShutdownPilot.Models
         [DataMember]
         public DateTime? DeadlineUtc { get; set; }
 
+        /// <summary>每日/每周模式共用的关机时刻（小时）。字段名保留 Daily* 以兼容旧状态文件。</summary>
         [DataMember]
         public int DailyHour { get; set; } = 23;
 
+        /// <summary>每日/每周模式共用的关机时刻（分钟）。</summary>
         [DataMember]
         public int DailyMinute { get; set; } = 30;
+
+        /// <summary>每周模式选定的星期几。每日模式忽略此字段。</summary>
+        [DataMember]
+        public DayOfWeek WeeklyDay { get; set; } = DayOfWeek.Friday;
+
+        /// <summary>
+        /// DataContractJsonSerializer 反序列化时不执行属性初始化器：
+        /// 旧状态文件里没有 WeeklyDay 时会得到 0（周日）而不是周五，这里补上默认值。
+        /// 回调先于成员填充执行，文件里已有的值仍会覆盖它。
+        /// </summary>
+        [OnDeserializing]
+        private void OnDeserializingDefaults(StreamingContext context)
+        {
+            WeeklyDay = DayOfWeek.Friday;
+        }
 
         /// <summary>提前多少分钟弹出提醒。0 表示不提醒。</summary>
         [DataMember]
@@ -48,7 +68,8 @@ namespace ShutdownPilot.Models
         public bool ReminderShown { get; set; }
 
         /// <summary>
-        /// 每日模式最近一次弹出提醒的本地日期，用来保证一天只提醒一次。
+        /// 每日/每周模式最近一次弹出提醒的本地日期，用来保证一天只提醒一次
+        /// （每周模式的提醒窗口不超过 30 分钟且只在目标星期几出现，一天一次即一周一次）。
         /// 必须是可空类型：默认值若用 DateTime.MinValue（0001-01-01），
         /// DataContractJsonSerializer 按本地时区转 UTC 时会减去时区偏移，
         /// 结果超出 DateTime 下界并抛异常，导致整个状态文件写不进去。

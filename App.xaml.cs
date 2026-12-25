@@ -95,9 +95,13 @@ namespace ShutdownPilot
             var minutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
             var state = _store.State;
 
-            var text = state.Mode == ScheduleMode.Daily
-                ? $"电脑将在 {minutes} 分钟后按每日计划关机（{state.DailyHour:00}:{state.DailyMinute:00}）。不想关机就右键托盘图标取消。"
-                : $"电脑将在约 {minutes} 分钟后关机，未保存的内容请及时保存。";
+            string text;
+            if (state.Mode == ScheduleMode.Daily)
+                text = $"电脑将在 {minutes} 分钟后按每日计划关机（{state.DailyHour:00}:{state.DailyMinute:00}）。不想关机就右键托盘图标取消。";
+            else if (state.Mode == ScheduleMode.Weekly)
+                text = $"电脑将在 {minutes} 分钟后按每周计划关机（每周{WeekdayText.Chinese(state.WeeklyDay)} {state.DailyHour:00}:{state.DailyMinute:00}）。不想关机就右键托盘图标取消。";
+            else
+                text = $"电脑将在约 {minutes} 分钟后关机，未保存的内容请及时保存。";
 
             _tray.ShowReminder("ShutdownPilot 关机提醒", text);
         }
@@ -169,10 +173,22 @@ namespace ShutdownPilot
         {
             var state = _store.State;
 
-            if (state.Mode == ScheduleMode.Daily || DailyTaskService.Exists())
+            if (state.Mode == ScheduleMode.Daily)
             {
                 return "Windows 计划任务程序里还留着每天自动关机的任务"
                        + $"（{state.DailyHour:00}:{state.DailyMinute:00}）。";
+            }
+
+            if (state.Mode == ScheduleMode.Weekly)
+            {
+                return "Windows 计划任务程序里还留着每周自动关机的任务"
+                       + $"（每周{WeekdayText.Chinese(state.WeeklyDay)} {state.DailyHour:00}:{state.DailyMinute:00}）。";
+            }
+
+            if (DailyTaskService.Exists())
+            {
+                // 本地没有记录：任务是每日还是每周、具体时刻都不可信（可能只是默认值），不妄断
+                return "Windows 计划任务程序里还留着 ShutdownPilot 的自动关机任务。";
             }
 
             if (state.Mode == ScheduleMode.Countdown || state.Mode == ScheduleMode.OnceAt)
